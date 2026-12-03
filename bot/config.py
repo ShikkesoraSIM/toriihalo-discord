@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from typing import Any
+import json
+from typing import Annotated, Any
 
 from pydantic import Field, SecretStr, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -46,15 +47,18 @@ class Settings(BaseSettings):
     mod_alert_poll_seconds: float = Field(default=5.0, validation_alias="MOD_ALERT_POLL_SECONDS")
     mod_alert_mention_here: bool = Field(default=True, validation_alias="MOD_ALERT_MENTION_HERE")
 
-    # o!rdr render watch: postea los videos de replays renderizados (los que
-    # el user compartio desde el cliente) en un canal. Cae al canal de
-    # mod-alerts si no hay canal propio, como los otros watchers. Los threads
-    # por video mantienen la conversacion fuera del feed principal.
+    # Local/Catbox render watch (posts shared replay renders in Discord and
+    # verifies Catbox MP4 playability before publishing). Falls back to
+    # MOD_ALERT_CHANNEL_ID if left empty.
     ordr_watch_channel_id: int | None = Field(default=None, validation_alias="ORDR_WATCH_CHANNEL_ID")
-    # 4s: los renders de o!rdr son rapidos (<30s); hay que polear seguido para
-    # agarrarlos EN CURSO y mostrar el progreso en vivo, no solo el final.
     ordr_watch_poll_seconds: float = Field(default=4.0, validation_alias="ORDR_WATCH_POLL_SECONDS")
     ordr_watch_create_threads: bool = Field(default=True, validation_alias="ORDR_WATCH_CREATE_THREADS")
+    ordr_watch_allowed_hosts: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["files.catbox.moe", "dl.issou.best", "apis.issou.best", "ordr.issou.best"],
+        validation_alias="ORDR_WATCH_ALLOWED_HOSTS",
+    )
+    ordr_watch_max_video_mb: int = Field(default=200, validation_alias="ORDR_WATCH_MAX_VIDEO_MB")
+    ordr_watch_verify_catbox: bool = Field(default=True, validation_alias="ORDR_WATCH_VERIFY_CATBOX")
 
     # Upstream-watch cog: polls ppy/osu master for breaking changes that
     # block a Torii rebase. Currently tracks the realm `schema_version`
@@ -89,6 +93,29 @@ class Settings(BaseSettings):
         if isinstance(value, str):
             return [int(item.strip()) for item in value.split(",") if item.strip()]
         return [int(value)]
+
+    @field_validator("ordr_watch_allowed_hosts", mode="before")
+    @classmethod
+    def _parse_allowed_hosts(cls, value: Any) -> list[str]:
+        default_hosts = ["files.catbox.moe", "dl.issou.best", "apis.issou.best", "ordr.issou.best"]
+        if value is None or value == "":
+            return default_hosts
+        if isinstance(value, list):
+            hosts = [str(item).strip().lower() for item in value if str(item).strip()]
+            return hosts or default_hosts
+        if isinstance(value, str):
+            stripped = value.strip()
+            if stripped.startswith("["):
+                try:
+                    decoded = json.loads(stripped)
+                    if isinstance(decoded, list):
+                        hosts = [str(item).strip().lower() for item in decoded if str(item).strip()]
+                        return hosts or default_hosts
+                except json.JSONDecodeError:
+                    pass
+            hosts = [item.strip().lower() for item in stripped.split(",") if item.strip()]
+            return hosts or default_hosts
+        return [str(value).strip().lower()]
 
     @field_validator("default_mode")
     @classmethod
